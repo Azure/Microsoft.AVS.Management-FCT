@@ -69,7 +69,7 @@ After making sure you have enough quota on your desired subscription, please fol
 7. Select the `azure-pipelines.yml` file as the pipeline configuration file.
 8. Click on `Edit` then click on `Variables`. Add the following variables that are used for setting up the AD/LDAP for New-LDAPIdentitySource run command:
       * `LDAPusername` (must not contain any special characters or be longer than 20 characters)
-      * `LDAPpassword` (please adhere to the password requirements outlined [here](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/faq))
+      * `LDAPpassword` (please adhere to the password requirements outlined [here](https://learn.microsoft.com/en-us/azure/virtual-machines/windows/faq)). Mark it as **secret**. The deployment stores it in a Key Vault (`ldap-password` secret), and the domain controller VM reads it with its system-assigned managed identity, so the password is never passed as a VM Run Command parameter.
 
 ### **Connecting the two**
 
@@ -77,6 +77,7 @@ After making sure you have enough quota on your desired subscription, please fol
       * Go to your Azure DevOps project, click on the `Project Settings` and then click on `Service Connections`.
       * Click on `New service connection` and select `Azure Resource Manager`.
       * Select `Service principal (automatic)` and follow the instructions to create a new service principal.
+      * The service principal must be able to create role assignments on the resource group (for example `Owner`, `User Access Administrator`, or `Role Based Access Control Administrator`), because the deployment grants the VM identity `Key Vault Secrets User` on the Key Vault.
 2. Connect your Azure DevOps project to your Azure Resource Manager (ARM) resource group.
       * Go to your Azure DevOps project, click on the `Project Settings` and then click on `Service Connections`.
       * Click on `New service connection` and select `GitHub` or `Azure DevOps Repository`.

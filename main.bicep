@@ -74,6 +74,9 @@ resource nic 'Microsoft.Network/networkInterfaces@2023-04-01' = {
 resource vm 'Microsoft.Compute/virtualMachines@2023-03-01' = {
   name: 'VM'
   location: location
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     hardwareProfile: {
       vmSize: 'Standard_B2als_v2'
@@ -188,6 +191,41 @@ resource storage_account 'Microsoft.Storage/storageAccounts@2023-01-01' = {
   }
 }
 
+@description('Creates a Key Vault that holds the AD DS password so it never travels through VM Run Command parameters.')
+resource key_vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: 'fctkv${uniqueString(resourceGroup().id)}'
+  location: location
+  properties: {
+    tenantId: subscription().tenantId
+    sku: {
+      family: 'A'
+      name: 'standard'
+    }
+    enableRbacAuthorization: true
+  }
+
+  resource ldap_password_secret 'secrets@2023-07-01' = {
+    name: 'ldap-password'
+    properties: {
+      value: password
+    }
+  }
+}
+
+// Key Vault Secrets User
+var keyVaultSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
+
+@description('Allows the domain controller VM identity to read the AD DS password from Key Vault.')
+resource vm_key_vault_secrets_user 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(key_vault.id, vm.id, keyVaultSecretsUserRoleId)
+  scope: key_vault
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
+    principalId: vm.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 @description('Creates a VNet gateway.')
 resource vnet_gateway 'Microsoft.Network/virtualNetworkGateways@2023-04-01' = {
   name: 'VNet_Gateway'
@@ -222,3 +260,6 @@ resource vnet_gateway 'Microsoft.Network/virtualNetworkGateways@2023-04-01' = {
     }
   }
 }
+
+output keyVaultName string = key_vault.name
+output ldapPasswordSecretName string = key_vault::ldap_password_secret.name

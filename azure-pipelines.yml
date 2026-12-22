@@ -44,10 +44,21 @@ steps:
           scriptType: bash
           scriptLocation: inlineScript
           inlineScript: |
-              az deployment group create \
+              set -e
+              # The vault name is deterministic per resource group; a soft-deleted vault left by a previous
+              # teardown of this resource group would block re-creation, so purge it first.
+              deletedVaults=$(az keyvault list-deleted --resource-type vault \
+                  --query "[?starts_with(name, 'fctkv') && contains(properties.vaultId, '/resourceGroups/$(resourceGroupName)/')].[name, properties.location]" -o tsv)
+              while read -r deletedVault deletedVaultLocation; do
+                  [ -n "$deletedVault" ] || continue
+                  az keyvault purge --name "$deletedVault" --location "$deletedVaultLocation" < /dev/null
+              done <<< "$deletedVaults"
+              keyVaultName=$(az deployment group create \
                   --resource-group $(resourceGroupName) \
                   --template-file main.bicep \
-                  --parameters location=$(location) username=$(LDAPusername) password=$(LDAPpassword) domain=$(domainName) private_cloud_name=$(privateCloudName)
+                  --parameters location=$(location) username=$(LDAPusername) password=$(LDAPpassword) domain=$(domainName) private_cloud_name=$(privateCloudName) \
+                  --query properties.outputs.keyVaultName.value -o tsv)
+              echo "##vso[task.setvariable variable=KEYVAULTNAME]$keyVaultName"
 
     # Initial setup - will only run if the isFirstRun variable is set to true
     - task: AzureCLI@2
@@ -68,7 +79,7 @@ steps:
           scriptLocation: inlineScript
           inlineScript: |
               sleep 60s
-              az vm run-command invoke -g $(resourceGroupName) -n VM --command-id RunPowerShellScript --scripts @adds_install.ps1 --parameters "DomainName=$(domainName)" "DomainNetBIOSName=$(domainNetBIOSName)" "Username=$(LDAPusername)" "Password=$(LDAPpassword)" --verbose
+              az vm run-command invoke -g $(resourceGroupName) -n VM --command-id RunPowerShellScript --scripts @adds_install.ps1 --parameters "DomainName=$(domainName)" "DomainNetBIOSName=$(domainNetBIOSName)" "Username=$(LDAPusername)" "KeyVaultName=$(KEYVAULTNAME)" --verbose
     - task: AzureCLI@2
       displayName: Restart VM
       condition: eq(variables.isFirstRun, true)
@@ -87,7 +98,7 @@ steps:
           scriptLocation: inlineScript
           inlineScript: |
               sleep 60s
-              az vm run-command invoke -g $(resourceGroupName) -n VM --command-id RunPowerShellScript --scripts @adds_install.ps1 --parameters "DomainName=$(domainName)" "DomainNetBIOSName=$(domainNetBIOSName)" "Username=$(LDAPusername)" "Password=$(LDAPpassword)" --verbose
+              az vm run-command invoke -g $(resourceGroupName) -n VM --command-id RunPowerShellScript --scripts @adds_install.ps1 --parameters "DomainName=$(domainName)" "DomainNetBIOSName=$(domainNetBIOSName)" "Username=$(LDAPusername)" "KeyVaultName=$(KEYVAULTNAME)" --verbose
     - task: AzureCLI@2
       displayName: Setup LDAPS Certificate
       condition: eq(variables.isFirstRun, true)
@@ -156,7 +167,6 @@ steps:
               echo "##vso[task.setvariable variable=DOMAINNETBIOSNAME]$(domainNetBIOSName)"
               echo "##vso[task.setvariable variable=DOMAINNAME]$(domainName)"
               echo "##vso[task.setvariable variable=LDAPUSERNAME]$(LDAPusername)"
-              echo "##vso[task.setvariable variable=LDAPPASSWORD]$(LDAPpassword)"
 
     # Verify private cloud health and SSH availability before running LDAPS tests.
     # The New-LDAPSIdentitySource cmdlet requires $SSH_Sessions (AVS runtime lazy dictionary)
@@ -204,6 +214,8 @@ steps:
               export AZURE_CLIENT_ID=$servicePrincipalId
               export AZURE_CLIENT_SECRET=$servicePrincipalKey
               dotnet test --logger trx
+      env:
+          LDAPPASSWORD: $(LDAPpassword)
 
     - task: PublishTestResults@2
       condition: succeededOrFailed()
